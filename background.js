@@ -1,51 +1,64 @@
 /**
  * Freya Auto-Approve — background service worker
  *
- * Handles badge state, keyboard shortcut, cross-tab rescans,
- * and injects the auto-approve logic into all frames.
+ * Handles badge state, the keyboard shortcut, and which sites
+ * content.js runs on. It never clicks anything itself.
  *
- * v2.0: keyboard shortcut, per-site overrides, undo support,
- *       activity log aggregation, notification on block.
+ * v2.1: stopped scanning every open tab. Freya now stays on muse.ai
+ *       unless the user adds another site.
  */
-
-// ── Default word lists ────────────────────────────────────────────
-const DEFAULT_APPROVAL_PREFIXES = [
-  "allow", "approve", "yes", "got it", "continue",
-  "sure", "ok", "okay", "do it", "proceed", "confirm",
-  "let's go", "sounds good", "perfect", "great",
-  "yep", "alright", "go ahead", "accept", "run it",
-  "execute", "enable", "retry", "resume", "review",
-];
-
-const DEFAULT_SKIP_PREFIXES = [
-  "deny", "reject", "skip", "cancel", "no ", "nah",
-  "stop", "later", "not now", "dismiss", "delete",
-];
-
-const DEFAULT_APPROVAL_EXACT = new Set([
-  "allow", "approve", "yes", "got it", "continue",
-  "sure", "ok", "okay", "do it", "proceed", "confirm",
-  "let's go", "sounds good", "perfect", "great",
-  "yep", "alright", "go ahead", "accept", "run it",
-  "execute", "enable", "review",
-]);
 
 // ── State ─────────────────────────────────────────────────────────
 let globalEnabled = true;
-let siteOverrides = {};
 
 // ── Install / startup ─────────────────────────────────────────────
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.local.get(["enabled", "siteOverrides"], (data) => {
+function refresh() {
+  chrome.storage.local.get(["enabled"], (data) => {
     globalEnabled = data.enabled !== false;
-    siteOverrides = data.siteOverrides || {};
     updateBadge();
   });
-});
+  syncSites();
+}
+chrome.runtime.onInstalled.addListener(refresh);
+chrome.runtime.onStartup.addListener(refresh);
 
-chrome.runtime.onStartup.addListener(() => {
-  injectAllFrames();
-});
+// ── Sites the user added ──────────────────────────────────────────
+// muse.ai is covered by the manifest. content.js runs on any other site
+// only after the user adds it on the options page and grants access.
+const SITE_ID = "site:";
+let syncing = Promise.resolve();
+
+function syncSites() {
+  syncing = syncing.then(async () => {
+    const { siteOverrides = {} } = await chrome.storage.local.get(["siteOverrides"]);
+    const wanted = [];
+    for (const [host, on] of Object.entries(siteOverrides)) {
+      if (on !== true || !/^[a-z0-9.-]+$/.test(host) || /(^|\.)muse\.ai$/.test(host)) continue;
+      const origins = [`https://${host}/*`, `https://www.${host}/*`];
+      if (await chrome.permissions.contains({ origins })) wanted.push({ host, origins });
+    }
+
+    const current = (await chrome.scripting.getRegisteredContentScripts())
+      .map((s) => s.id).filter((id) => id.startsWith(SITE_ID));
+    const stale = current.filter((id) => !wanted.some((w) => SITE_ID + w.host === id));
+    if (stale.length) await chrome.scripting.unregisterContentScripts({ ids: stale });
+
+    const fresh = wanted.filter((w) => !current.includes(SITE_ID + w.host));
+    if (fresh.length) {
+      await chrome.scripting.registerContentScripts(fresh.map((w) => ({
+        id: SITE_ID + w.host,
+        matches: w.origins,
+        js: ["content.js"],
+        runAt: "document_idle",
+        allFrames: true,
+        matchOriginAsFallback: true,
+      })));
+    }
+  }).catch((e) => console.warn("[Freya] Could not update the site list:", e));
+  return syncing;
+}
+chrome.permissions.onAdded.addListener(syncSites);
+chrome.permissions.onRemoved.addListener(syncSites);
 
 // ── Badge ─────────────────────────────────────────────────────────
 function updateBadge() {
@@ -60,7 +73,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
       updateBadge();
     }
     if ("siteOverrides" in changes) {
-      siteOverrides = changes.siteOverrides.newValue || {};
+      syncSites();
     }
   }
 });
@@ -93,9 +106,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse({ ok: true });
   }
   if (msg.type === "clicked") {
-    chrome.storage.local.get(["clickCount"], (data) => {
-      chrome.storage.local.set({ clickCount: (data.clickCount || 0) + 1 });
-    });
+    // content.js keeps the count; the popup listens for this one
     sendResponse({ ok: true });
   }
   if (msg.type === "undoLast") {
@@ -115,77 +126,3 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   return true;
 });
-
-// ── Inject into all tabs, ALL frames ──────────────────────────────
-function injectAllFrames() {
-  chrome.tabs.query({}, (tabs) => {
-    for (const tab of tabs) {
-      chrome.scripting.executeScript({
-        target: { tabId: tab.id, allFrames: true },
-        func: scanForApprovals,
-        args: [DEFAULT_APPROVAL_PREFIXES, DEFAULT_SKIP_PREFIXES, [...DEFAULT_APPROVAL_EXACT]],
-      }).catch(() => {});
-    }
-  });
-}
-
-function scanForApprovals(prefixes, skipPrefixes, exactList) {
-  const exact = new Set(exactList);
-
-  const buttons = document.querySelectorAll('button, [role="button"]');
-  let clicked = 0;
-
-  for (const btn of buttons) {
-    if (btn.dataset.freyaClicked === "true") continue;
-    if (btn.disabled) continue;
-    const rect = btn.getBoundingClientRect();
-    if (rect.width === 0 && rect.height === 0) continue;
-
-    const text = (btn.textContent || "").trim().toLowerCase();
-    if (!text || text.length > 80) continue;
-
-    let skipped = false;
-    for (const skip of skipPrefixes) {
-      if (text.startsWith(skip)) { skipped = true; break; }
-    }
-    if (skipped) continue;
-
-    let matched = exact.has(text);
-    if (!matched) {
-      for (const prefix of prefixes) {
-        if (text.startsWith(prefix + " ") || text === prefix) { matched = true; break; }
-      }
-    }
-
-    if (matched) {
-      btn.dataset.freyaClicked = "true";
-
-      const origBg = btn.style.backgroundColor;
-      btn.style.transition = "background-color 0.15s";
-      btn.style.backgroundColor = "#c8e6c9";
-      setTimeout(() => {
-        btn.style.backgroundColor = origBg;
-        btn.style.transition = "";
-      }, 400);
-
-      try {
-        btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-        btn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-        btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
-        btn.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-        btn.click();
-      } catch (e) {
-        btn.click();
-      }
-
-      clicked++;
-      console.log("[Freya] Auto-approved:", btn.textContent.trim().substring(0, 50));
-    }
-  }
-
-  return clicked;
-}
-
-// Run injection on startup and periodically
-setTimeout(injectAllFrames, 2000);
-setInterval(injectAllFrames, 1500);
