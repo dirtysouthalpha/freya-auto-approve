@@ -1,19 +1,22 @@
 {
   "manifest_version": 3,
   "name": "Freya Auto-Approve",
-  "version": "2.0.0",
+  "version": "2.1.0",
+  "minimum_chrome_version": "119",
   "description": "Auto-clicks approval buttons (Allow, Approve, Yes, etc.) in Muse.ai so Freya doesn't make you click a thousand times.",
-  "permissions": ["storage", "tabs", "scripting", "commands"],
-  "host_permissions": ["<all_urls>"],
+  "permissions": ["storage", "scripting"],
+  "host_permissions": ["https://muse.ai/*", "https://*.muse.ai/*"],
+  "optional_host_permissions": ["https://*/*"],
   "background": {
     "service_worker": "background.js"
   },
   "content_scripts": [
     {
-      "matches": ["https://www.muse.ai/*", "https://muse.ai/*"],
+      "matches": ["https://muse.ai/*", "https://*.muse.ai/*"],
       "js": ["content.js"],
       "run_at": "document_idle",
-      "all_frames": true
+      "all_frames": true,
+      "match_origin_as_fallback": true
     }
   ],
   "action": {

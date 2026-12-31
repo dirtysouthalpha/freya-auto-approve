@@ -41,6 +41,9 @@ const importBtn = document.getElementById("import-btn");
 const importFile = document.getElementById("import-file");
 const resetBtn = document.getElementById("reset-btn");
 const statusMsg = document.getElementById("status-msg");
+const newSiteEl = document.getElementById("new-site");
+const addSiteBtn = document.getElementById("add-site-btn");
+const siteMsg = document.getElementById("site-msg");
 
 // ── Load current settings ─────────────────────────────────────────
 chrome.storage.local.get([
@@ -65,25 +68,72 @@ delaySlider.addEventListener("input", () => {
   delayValue.textContent = delaySlider.value + "ms";
 });
 
-// ── Render per-site list ──────────────────────────────────────────
-function renderSiteList(overrides) {
-  const sites = Object.keys(overrides);
-  if (sites.length === 0) {
-    siteList.innerHTML = '<li class="site-item" style="color:#555;font-size:12px">No sites recorded yet — visit muse.ai first.</li>';
-    return;
-  }
+// ── Per-site list ─────────────────────────────────────────────────
+// muse.ai is always listed. Any other site needs Chrome's permission, so a
+// site that was imported but never allowed shows as off.
+const MUSE = "muse.ai";
+const originsFor = (site) => ({ origins: [`https://${site}/*`, `https://www.${site}/*`] });
 
-  siteList.innerHTML = sites.map((site) => {
-    const checked = overrides[site] !== false;
-    return `<li class="site-item">
+async function renderSiteList(overrides) {
+  const others = Object.keys(overrides).filter((s) => s !== MUSE && cleanHost(s) === s).sort();
+  const rows = [{ site: MUSE, on: overrides[MUSE] !== false }];
+  for (const site of others) {
+    rows.push({ site, on: overrides[site] === true && await chrome.permissions.contains(originsFor(site)) });
+  }
+  siteList.innerHTML = rows.map(({ site, on }) => `<li class="site-item">
       <span class="site-name">${escapeHtml(site)}</span>
+      ${site === MUSE ? "" : `<button class="site-remove" data-remove="${escapeHtml(site)}">Remove</button>`}
       <label class="site-toggle">
-        <input type="checkbox" data-site="${escapeHtml(site)}" ${checked ? "checked" : ""}>
+        <input type="checkbox" data-site="${escapeHtml(site)}" aria-label="Auto-click on ${escapeHtml(site)}" ${on ? "checked" : ""}>
         <span class="site-slider"></span>
       </label>
-    </li>`;
-  }).join("");
+    </li>`).join("");
 }
+
+function collectSites() {
+  const sites = {};
+  siteList.querySelectorAll("input[data-site]").forEach((cb) => { sites[cb.dataset.site] = cb.checked; });
+  return sites;
+}
+
+// "https://www.Example.com/page" and "example.com" both become "example.com"
+function cleanHost(value) {
+  const host = value.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/[/?#:].*$/, "").replace(/^www\./, "");
+  return /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$/.test(host) ? host : "";
+}
+
+async function saveSites(sites) {
+  await chrome.storage.local.set({ siteOverrides: sites });
+  await renderSiteList(sites);
+}
+
+addSiteBtn.addEventListener("click", async () => {
+  const site = cleanHost(newSiteEl.value);
+  if (!site) return showStatus("Enter a site like example.com", "error", siteMsg);
+  if (/(^|\.)muse\.ai$/.test(site)) return showStatus("muse.ai is already on the list", "error", siteMsg);
+  const granted = await chrome.permissions.request(originsFor(site));
+  if (!granted) return showStatus(`Chrome wasn't given access to ${site}, so it wasn't added`, "error", siteMsg);
+  await saveSites({ ...collectSites(), [site]: true });
+  newSiteEl.value = "";
+  showStatus(`Added ${site}. Reload any tab that has it open.`, "success", siteMsg);
+});
+
+siteList.addEventListener("change", async (e) => {
+  const cb = e.target;
+  if (cb.checked && cb.dataset.site !== MUSE) {
+    cb.checked = await chrome.permissions.request(originsFor(cb.dataset.site));
+  }
+  await chrome.storage.local.set({ siteOverrides: collectSites() });
+});
+
+siteList.addEventListener("click", async (e) => {
+  const site = e.target.dataset.remove;
+  if (!site) return;
+  const sites = collectSites();
+  delete sites[site];
+  await saveSites(sites);
+  await chrome.permissions.remove(originsFor(site)).catch(() => {});
+});
 
 // ── Save settings ─────────────────────────────────────────────────
 saveBtn.addEventListener("click", () => {
@@ -93,11 +143,7 @@ saveBtn.addEventListener("click", () => {
   const clickDelay = parseInt(delaySlider.value) || 0;
   const notifyOnBlock = notifyCheck.checked;
 
-  // Collect per-site overrides from checkboxes
-  const siteOverrides = {};
-  siteList.querySelectorAll('input[data-site]').forEach((cb) => {
-    siteOverrides[cb.dataset.site] = cb.checked;
-  });
+  const siteOverrides = collectSites();
 
   chrome.storage.local.set({
     approvalPrefixes,
@@ -205,8 +251,8 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
-function showStatus(msg, type) {
-  statusMsg.textContent = msg;
-  statusMsg.className = "status-msg " + type;
-  setTimeout(() => { statusMsg.className = "status-msg"; }, 3000);
+function showStatus(msg, type, el = statusMsg) {
+  el.textContent = msg;
+  el.className = "status-msg " + type;
+  setTimeout(() => { el.className = "status-msg"; }, 3000);
 }

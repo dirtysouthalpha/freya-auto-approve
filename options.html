@@ -98,6 +98,21 @@
     .site-toggle input:checked + .site-slider { background: #4CAF50; }
     .site-toggle input:checked + .site-slider::before { transform: translateX(18px); }
 
+    .site-remove {
+      margin-left: auto;
+      margin-right: 14px;
+      background: none;
+      border: none;
+      color: #999;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .site-remove:hover { color: #fff; text-decoration: underline; }
+    .add-site { display: flex; gap: 8px; margin-top: 12px; }
+    .add-site input { flex: 1; }
+    .btn-add { background: #333c5c; color: #fff; white-space: nowrap; }
+    .btn-add:hover { background: #414b70; }
+
     .btn-row {
       display: flex;
       gap: 8px;
@@ -226,10 +241,13 @@
   <!-- ── Per-Site Overrides ───────────────────────────────────── -->
   <div class="section">
     <h2><span class="icon">🌐</span> Per-Site YOLO Overrides</h2>
-    <div class="hint" style="margin-bottom:10px">Sites you've visited with muse.ai content. Toggle individually.</div>
-    <ul class="site-list" id="site-list">
-      <li class="site-item" style="color:#555;font-size:12px">No sites recorded yet — visit muse.ai first.</li>
-    </ul>
+    <div class="hint" style="margin-bottom:10px">Freya works on muse.ai only, unless you add another site here. Chrome asks you to allow each one. Anything that looks like a payment is always left for you.</div>
+    <ul class="site-list" id="site-list"></ul>
+    <div class="add-site">
+      <input type="text" id="new-site" placeholder="example.com" aria-label="Site to add">
+      <button class="btn btn-add" id="add-site-btn">Add site</button>
+    </div>
+    <div class="status-msg" id="site-msg"></div>
   </div>
 
   <!-- ── Export / Import ──────────────────────────────────────── -->

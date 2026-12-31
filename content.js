@@ -1,11 +1,13 @@
 /**
- * Freya Auto-Approve — content script for muse.ai
+ * Freya Auto-Approve — content script for muse.ai and sites the user adds
  *
  * Watches the DOM for approval-related buttons and auto-clicks them.
  * Works across inline chat, sidebar panels, modals, and React portals.
  *
  * v2.0: per-site YOLO, undo last click, on-page toast, keyboard shortcut,
  *       customizable button words, activity log, notification on block.
+ * v2.1: does nothing until the saved settings are read, always obeys the
+ *       YOLO switch, and never clicks payment buttons or on payment pages.
  */
 
 (() => {
@@ -34,7 +36,7 @@
   ]);
 
   // ── State ───────────────────────────────────────────────────────
-  let enabled = true;
+  let enabled = false;         // stays off until storage says otherwise
   let clickCount = 0;
   let observer = null;
   let scanTimer = null;
@@ -51,7 +53,12 @@
   // Per-site enabled map: { "muse.ai": true, "other.com": false }
   let siteOverrides = {};
 
-  const currentHost = location.hostname;
+  // about:blank and srcdoc frames have no hostname, so use the frame's origin
+  const currentHost = (location.hostname
+    || (self.origin || "").replace(/^\w+:\/\/([^:/]*).*$/, "$1").replace("null", "")
+    || (location.ancestorOrigins?.[0] || "").replace(/^\w+:\/\//, "").replace(/:\d+$/, "")
+  ).replace(/^www\./, "");
+  const isMuse = /(^|\.)muse\.ai$/.test(currentHost);
 
   // ── Storage sync ────────────────────────────────────────────────
   function loadState() {
@@ -60,7 +67,7 @@
       "skipPrefixes", "approvalExact", "clickDelay",
       "notifyOnBlock", "siteOverrides", "activityLog",
     ], (data) => {
-      if (typeof data.enabled === "boolean") enabled = data.enabled;
+      enabled = data.enabled !== false;
       if (typeof data.clickCount === "number") clickCount = data.clickCount;
       debugMode = data.debug === true;
       if (Array.isArray(data.approvalPrefixes)) approvalPrefixes = data.approvalPrefixes;
@@ -73,11 +80,23 @@
 
       updateBadge();
       if (debugMode) showDebugPanel();
+      applyState();
     });
   }
 
-  function saveState() {
-    chrome.storage.local.set({ enabled, clickCount });
+  function applyState() {
+    if (isSiteEnabled()) startWatching(); else stopWatching();
+  }
+
+  let countChange = 0;
+  function addToCount(n) {
+    countChange += n;
+    if (countChange !== n) return; // a read is already on its way
+    chrome.storage.local.get(["clickCount"], (data) => {
+      clickCount = Math.max(0, (data.clickCount || 0) + countChange);
+      countChange = 0;
+      chrome.storage.local.set({ clickCount });
+    });
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -85,7 +104,7 @@
       if ("enabled" in changes) {
         enabled = changes.enabled.newValue;
         updateBadge();
-        if (enabled) startWatching(); else stopWatching();
+        applyState();
       }
       if ("debug" in changes) {
         debugMode = changes.debug.newValue;
@@ -96,14 +115,19 @@
       if ("approvalExact" in changes) approvalExact = new Set(changes.approvalExact.newValue || []);
       if ("clickDelay" in changes) clickDelay = changes.clickDelay.newValue || 0;
       if ("notifyOnBlock" in changes) notifyOnBlock = changes.notifyOnBlock.newValue || false;
-      if ("siteOverrides" in changes) siteOverrides = changes.siteOverrides.newValue || {};
+      if ("siteOverrides" in changes) {
+        siteOverrides = changes.siteOverrides.newValue || {};
+        applyState();
+      }
     }
   });
 
   // ── Per-site check ──────────────────────────────────────────────
   function isSiteEnabled() {
-    if (currentHost in siteOverrides) return siteOverrides[currentHost];
-    return enabled; // fall back to global
+    if (!enabled) return false; // the YOLO switch always wins
+    const key = isMuse ? "muse.ai" : currentHost;
+    const own = Object.hasOwn(siteOverrides, key) ? siteOverrides[key] : undefined;
+    return isMuse ? own !== false : own === true;
   }
 
   // ── Badge ───────────────────────────────────────────────────────
@@ -193,10 +217,111 @@
     return false;
   }
 
+  // ── Payment guard ───────────────────────────────────────────────
+  // Runs before every click and can't be switched off by the word lists.
+  // When in doubt it leaves the button for the person to press.
+  const PAY_WORDS = /\b(pay|pays|paying|payments?|purchas\w*|buy|buying|(?<!in )orders?|ordering|(?<!git )check ?-?out|subscri\w*|donat\w*|transfers?|transferring|wire|deposit|withdraw\w*|send (money|funds)|billing|invoice|charge|renew\w*|upgrade|bid|bet|tip)\b/i;
+  const MONEY = /[$€£¥₹]\s?\d|\b\d[\d,.]*\s?(usd|eur|gbp|cad|aud|dollars?|euros?|pounds?)\b|\b(usd|eur|gbp|cad|aud)\s?\d/i;
+  const PAY_CONTEXT = /\b(payment method|place (your |the )?order|order total|total due|amount due|billing address|card number|card ending|credit card|debit card|purchas\w*|buy|buying|pay|paying|payments?|(?<!git )checkout|check out|subscription|donat\w*|send (money|funds)|bank transfer|wire transfer)\b/i;
+  const PAY_URL = /(^|[/._#?-])(checkout|payments?|pay|billing|purchase|buy|cart|donate|subscribe|invoices?)([/._#?=&-]|$)/i;
+  const PAY_FRAME = /stripe\.com|paypal|braintree|squareup|squarecdn|adyen|checkout\.com|authorize\.net|pay\.google|klarna|affirm|afterpay|worldpay|cybersource|recurly|chargebee|paddle\.com|shop\.app|(^|[^a-z])(card|payment|checkout|cvc|cvv)([^a-z]|$)/i;
+  const CARD_FIELD = /card.?(num|no\b)|cc.?(num|exp|csc|cvc|cvv)|\bcvc\b|\bcvv2?\b|security.?code|(credit|debit).?card|\biban\b|routing.?num|account.?num/i;
+
+  function isVisible(el) {
+    const r = el.getBoundingClientRect();
+    return r.width > 10 && r.height > 10;
+  }
+
+  // Everything matching the selector, open shadow roots included
+  function deepQuery(root, selector) {
+    const found = [...root.querySelectorAll(selector)];
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) found.push(...deepQuery(el.shadowRoot, selector));
+    }
+    return found;
+  }
+
+  function hasPaymentFields(doc) {
+    for (const f of deepQuery(doc, "input, select")) {
+      if (/(^|\s)cc-/.test(f.getAttribute("autocomplete") || "")) return true;
+      const label = ["name", "id", "placeholder", "aria-label", "data-testid"]
+        .map((a) => f.getAttribute(a) || "").join(" ");
+      if (CARD_FIELD.test(label)) return true;
+    }
+    for (const frame of deepQuery(doc, "iframe")) {
+      if (!isVisible(frame)) continue; // hidden fraud-check frames are common
+      const label = ["src", "name", "id", "title"].map((a) => frame.getAttribute(a) || "").join(" ");
+      if (PAY_FRAME.test(label)) return true;
+      try {
+        if (frame.contentDocument && hasPaymentFields(frame.contentDocument)) return true;
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  function isPaymentPage() {
+    // This frame, then every parent frame we are allowed to read
+    for (let w = window; ; w = w.parent) {
+      try {
+        const l = w.location;
+        if (/^https?:$/.test(l.protocol) && PAY_URL.test(l.hostname + l.pathname + l.hash)) return true;
+        if (hasPaymentFields(w.document)) return true;
+      } catch (e) {
+        if (PAY_URL.test(document.referrer.replace(/^https?:\/\//, "").split("?")[0])) return true;
+        return false;
+      }
+      if (w === w.parent) return false;
+    }
+  }
+
+  // Text with a space between pieces, so "$25 USD" + "Allow" doesn't run together
+  function spacedText(el) {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const parts = [];
+    while (walk.nextNode()) parts.push(walk.currentNode.nodeValue.trim());
+    return parts.filter(Boolean).join(" ");
+  }
+
+  function isPaymentButton(el) {
+    const label = [spacedText(el), el.textContent, el.getAttribute("aria-label"), el.getAttribute("title")].join(" ");
+    if (PAY_WORDS.test(label) || MONEY.test(label)) return true;
+
+    // What the button is asking about: its dialog or form, or the few boxes around it
+    const box = el.closest("form, dialog, [role=dialog], [role=alertdialog]");
+    const around = box ? [box] : [];
+    for (let p = el.parentElement, i = 0; p && p !== document.body && i < 4; p = p.parentElement, i++) around.push(p);
+    return around.some((b) => {
+      const t = spacedText(b);
+      return (b === box || t.length <= 600) && (MONEY.test(t) || PAY_CONTEXT.test(t));
+    });
+  }
+
+  const heldBack = new WeakSet();
+  function isPayment(el) {
+    if (!isPaymentButton(el) && !isPaymentPage()) return false;
+    if (!heldBack.has(el)) {
+      heldBack.add(el);
+      showToast("Looks like a payment, so this one is yours to press", "warn");
+      debugLog("Left for you: " + el.textContent.trim().substring(0, 50));
+    }
+    return true;
+  }
+
   function clickApproval(el) {
+    if (isPayment(el)) return;
     el.dataset.freyaClicked = "true";
-    clickCount++;
-    saveState();
+    if (clickDelay <= 0) return approveNow(el);
+
+    showToast(`Clicking in ${clickDelay / 1000}s: ` + el.textContent.trim().substring(0, 50), "info");
+    setTimeout(() => {
+      // Things may have changed during the wait
+      if (el.isConnected && isSiteEnabled() && !isPayment(el)) approveNow(el);
+      else delete el.dataset.freyaClicked;
+    }, clickDelay);
+  }
+
+  function approveNow(el) {
+    addToCount(1);
     updateBadge();
 
     // Store for undo
@@ -223,24 +348,13 @@
 
     showToast("✓ Auto-approved: " + lastClickedText, "success");
 
-    // Optional delay before clicking
-    const doClick = () => {
-      try {
-        el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-        el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-        el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
-        el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-        el.click();
-      } catch (e) {
-        el.click();
-      }
-    };
-
-    if (clickDelay > 0) {
-      setTimeout(doClick, clickDelay);
-    } else {
-      doClick();
-    }
+    try {
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    } catch (e) {}
+    el.click();
 
     debugLog("Clicked: " + lastClickedText);
     try { chrome.runtime.sendMessage({ type: "clicked", text: lastClickedText }); } catch (e) {}
@@ -250,8 +364,7 @@
   function undoLastClick() {
     if (!lastClickedEl) return;
     delete lastClickedEl.dataset.freyaClicked;
-    clickCount = Math.max(0, clickCount - 1);
-    saveState();
+    addToCount(-1);
     updateBadge();
 
     // Remove from activity log
@@ -306,7 +419,6 @@
     if (observer) return;
 
     debugLog("Started watching");
-    deepScan(document.body);
     deepScan(document.documentElement);
 
     observer = new MutationObserver((mutations) => {
@@ -319,23 +431,10 @@
         }
       }
     });
-    observer.observe(document.body, { childList: true, subtree: true });
-
-    const docObserver = new MutationObserver((mutations) => {
-      if (!isSiteEnabled()) return;
-      for (const mutation of mutations) {
-        for (const node of mutation.addedNodes) {
-          if (node.nodeType !== Node.ELEMENT_NODE) continue;
-          if (isApprovalButton(node)) clickApproval(node);
-          deepScan(node);
-        }
-      }
-    });
-    docObserver.observe(document.documentElement, { childList: true, subtree: true });
+    observer.observe(document.documentElement, { childList: true, subtree: true });
 
     scanTimer = setInterval(() => {
       if (isSiteEnabled()) {
-        deepScan(document.body);
         deepScan(document.documentElement);
       }
     }, 400);
@@ -394,6 +493,5 @@
   });
 
   // ── Init ────────────────────────────────────────────────────────
-  loadState();
-  if (isSiteEnabled()) startWatching();
+  loadState(); // starts watching once the settings are in
 })();
