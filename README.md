@@ -17,16 +17,16 @@ Every time your Muse.ai agent wants to run a command, open a file or use your co
 
 <table>
   <tr>
-    <th width="40%">Toolbar popup</th>
+    <th width="35%">Toolbar popup</th>
     <th>Options page</th>
   </tr>
   <tr>
     <td valign="top"><img src="screenshots/popup-screenshot.png" alt="The popup, with the YOLO mode switch, approval counts and recent activity"></td>
-    <td valign="top"><img src="screenshots/options-screenshot.png" alt="The options page, with word lists, click delay, per-site switches and export and import"></td>
+    <td valign="top"><img src="screenshots/options-screenshot.png" alt="Part of the options page, with the click delay, the site list and export and import"></td>
   </tr>
 </table>
 
-<sub>Both show sample data.</sub>
+<sub>Both show sample data. The button word lists sit at the top of the options page.</sub>
 
 ## Install
 
