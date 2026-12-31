@@ -1,8 +1,16 @@
 # Freya Auto-Approve
 
-**Auto-click approval buttons on Muse.ai so Freya doesn't make you click a thousand times.**
+<div align="center">
 
 ![Freya Auto-Approve](social-preview.png)
+
+**Auto-click approval buttons on Muse.ai so Freya doesn't make you click a thousand times.**
+
+[![Chrome Extension](https://img.shields.io/badge/Chrome-MV3%20Extension-4CAF50?style=for-the-badge&logo=google-chrome)](https://github.com/dirtysouthalpha/freya-auto-approve)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
+[![DirtySouthAlpha](https://img.shields.io/badge/DirtySouthAlpha-Brand-1a1a2e?style=for-the-badge)](https://dirtysouthalpha.com)
+
+</div>
 
 When your AI agent (Freya) asks for permission to do something — control your computer, run a command, access a file — Muse shows an "Allow" button. If you're in YOLO mode, this extension clicks it for you automatically.
 
@@ -15,6 +23,8 @@ When your AI agent (Freya) asks for permission to do something — control your 
 5. Pin the extension to your toolbar
 
 ## Features
+
+![Feature Grid](feature-grid.png)
 
 ### 🟢 YOLO Mode
 Toggle auto-approve on/off with one click or **Ctrl+Shift+A** (Mac: **⌘+Shift+A**). The badge shows ON/OFF at a glance.
@@ -48,7 +58,7 @@ Toggle debug mode to see an on-page panel showing what buttons the script detect
 
 ## How It Works
 
-![How It Works](infographic-how-it-works.png)
+![How It Works](how-it-works.png)
 
 The extension uses a **MutationObserver** to watch for new DOM elements, plus a periodic scan (every 400ms) as a safety net. When it finds a button matching your approval words, it:
 
@@ -65,6 +75,12 @@ It also handles **shadow DOM** traversal and checks elements with `cursor: point
 |--------|--------------|-----|
 | Toggle YOLO mode | `Ctrl+Shift+A` | `⌘+Shift+A` |
 
+## Screenshots
+
+| Popup | Options Page |
+|-------|-------------|
+| ![Popup](screenshots/popup-screenshot.png) | ![Options](screenshots/options-screenshot.png) |
+
 ## Files
 
 | File | Purpose |
@@ -76,10 +92,12 @@ It also handles **shadow DOM** traversal and checks elements with `cursor: point
 | `options.html/js` | Full settings page — words, per-site, delay, export/import |
 | `icons/` | Extension icons (green circle) |
 | `gen-icons.py` | Icon generator script |
-| `brand-assets.py` | DirtySouthAlpha branding asset generator |
+| `gen-assets.py` | DirtySouthAlpha branding asset generator |
 | `social-preview.png` | GitHub repo social preview card |
 | `promo-tile.png` | Chrome Web Store promo tile |
-| `infographic-how-it-works.png` | 4-step flow diagram |
+| `how-it-works.png` | 4-step flow diagram |
+| `feature-grid.png` | Feature overview infographic |
+| `dsa-banner.png` | DirtySouthAlpha branding banner |
 
 ## License
 
@@ -88,3 +106,13 @@ MIT — use it, share it, modify it.
 ## Why "Freya"?
 
 Named after the Norse goddess who could see beyond fate — because sometimes your AI agent sees something you need to approve, and you'd rather not break your flow to click a button.
+
+---
+
+<div align="center">
+
+**[DirtySouthAlpha](https://dirtysouthalpha.com)** — Built by Brandon Goolsby
+
+*Making AI agents work harder so you don't have to.*
+
+</div>
