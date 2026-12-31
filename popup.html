@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 340px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #1a1a2e;
+      color: #e0e0e0;
+      padding: 16px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .header img { width: 32px; height: 32px; border-radius: 6px; }
+    .header h1 { font-size: 15px; font-weight: 600; color: #fff; }
+    .header .version { font-size: 10px; color: #555; margin-left: auto; }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #16213e;
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .toggle-label { font-size: 14px; font-weight: 500; }
+    .toggle-sublabel { font-size: 11px; color: #888; margin-top: 2px; }
+    .switch { position: relative; width: 48px; height: 26px; flex-shrink: 0; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute; inset: 0; background: #555; border-radius: 26px;
+      cursor: pointer; transition: background 0.2s;
+    }
+    .slider::before {
+      content: ""; position: absolute; width: 20px; height: 20px;
+      left: 3px; bottom: 3px; background: #fff; border-radius: 50%;
+      transition: transform 0.2s;
+    }
+    .switch input:checked + .slider { background: #4CAF50; }
+    .switch input:checked + .slider::before { transform: translateX(22px); }
+
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .btn {
+      flex: 1;
+      padding: 8px 12px;
+      border: none;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .btn-undo {
+      background: #FF9800;
+      color: #fff;
+    }
+    .btn-undo:hover { background: #F57C00; }
+    .btn-undo:disabled { background: #555; color: #888; cursor: not-allowed; }
+    .btn-options {
+      background: #16213e;
+      color: #aaa;
+      border: 1px solid #333;
+    }
+    .btn-options:hover { background: #1a2744; color: #fff; }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .stat-card {
+      background: #16213e;
+      border-radius: 8px;
+      padding: 10px;
+      text-align: center;
+    }
+    .stat-card .num {
+      font-size: 20px;
+      font-weight: 700;
+      color: #4CAF50;
+    }
+    .stat-card .label {
+      font-size: 10px;
+      color: #888;
+      margin-top: 2px;
+    }
+
+    .activity-section {
+      margin-bottom: 10px;
+    }
+    .activity-header {
+      font-size: 11px;
+      color: #888;
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .activity-list {
+      background: #0d1117;
+      border-radius: 8px;
+      padding: 8px;
+      max-height: 150px;
+      overflow-y: auto;
+      font: 11px monospace;
+    }
+    .activity-item {
+      padding: 4px 0;
+      border-bottom: 1px solid #1a1a2e;
+      display: flex;
+      justify-content: space-between;
+    }
+    .activity-item:last-child { border-bottom: none; }
+    .activity-item .text { color: #4CAF50; }
+    .activity-item .time { color: #555; font-size: 10px; }
+    .activity-empty { color: #555; text-align: center; padding: 8px; }
+
+    .debug-row {
+      display: flex; align-items: center; justify-content: space-between;
+      background: #16213e; border-radius: 10px; padding: 10px 14px;
+      margin-bottom: 10px;
+    }
+    .debug-label { font-size: 13px; color: #aaa; }
+    #debug-output {
+      background: #0d1117; border-radius: 8px; padding: 10px;
+      font: 11px monospace; color: #4CAF50; max-height: 200px;
+      overflow-y: auto; display: none; margin-bottom: 10px;
+      white-space: pre-wrap; word-break: break-all;
+    }
+
+    .shortcut-hint {
+      font-size: 10px;
+      color: #555;
+      text-align: center;
+      margin-top: 8px;
+    }
+    .shortcut-hint kbd {
+      background: #16213e;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: monospace;
+      color: #aaa;
+    }
+
+    .footer { margin-top: 8px; font-size: 10px; color: #555; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <img src="icons/icon-32.png" alt="Freya">
+    <h1>Freya Auto-Approve</h1>
+    <span class="version">v2.0</span>
+  </div>
+
+  <div class="toggle-row">
+    <div>
+      <div class="toggle-label">YOLO Mode</div>
+      <div class="toggle-sublabel">Auto-click approvals on muse.ai</div>
+    </div>
+    <label class="switch">
+      <input type="checkbox" id="toggle">
+      <span class="slider"></span>
+    </label>
+  </div>
+
+  <div class="btn-row">
+    <button class="btn btn-undo" id="undo-btn" disabled>↩ Undo Last</button>
+    <button class="btn btn-options" id="options-btn">⚙ Options</button>
+  </div>
+
+  <div class="stats-grid">
+    <div class="stat-card">
+      <div class="num" id="count">0</div>
+      <div class="label">Total Approved</div>
+    </div>
+    <div class="stat-card">
+      <div class="num" id="session-count">0</div>
+      <div class="label">This Session</div>
+    </div>
+  </div>
+
+  <div class="activity-section">
+    <div class="activity-header">
+      <span>Recent Activity</span>
+      <span id="activity-count" style="color:#555"></span>
+    </div>
+    <div class="activity-list" id="activity-list">
+      <div class="activity-empty">No approvals yet</div>
+    </div>
+  </div>
+
+  <div class="debug-row">
+    <span class="debug-label">Debug mode (show on-page log)</span>
+    <label class="switch">
+      <input type="checkbox" id="debug-toggle">
+      <span class="slider"></span>
+    </label>
+  </div>
+
+  <div id="debug-output"></div>
+
+  <div class="shortcut-hint">
+    Shortcut: <kbd>Ctrl+Shift+A</kbd> toggles YOLO mode
+  </div>
+
+  <div class="footer">
+    Watches for Allow, Approve, Yes, Got it, Continue,<br>
+    Sure, OK, Do it, Proceed, Confirm &amp; more.
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
