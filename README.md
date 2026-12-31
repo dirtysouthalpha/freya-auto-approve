@@ -2,6 +2,8 @@
 
 **Auto-click approval buttons on Muse.ai so Freya doesn't make you click a thousand times.**
 
+![Freya Auto-Approve](social-preview.png)
+
 When your AI agent (Freya) asks for permission to do something — control your computer, run a command, access a file — Muse shows an "Allow" button. If you're in YOLO mode, this extension clicks it for you automatically.
 
 ## Install
@@ -46,6 +48,8 @@ Toggle debug mode to see an on-page panel showing what buttons the script detect
 
 ## How It Works
 
+![How It Works](infographic-how-it-works.png)
+
 The extension uses a **MutationObserver** to watch for new DOM elements, plus a periodic scan (every 400ms) as a safety net. When it finds a button matching your approval words, it:
 
 1. Dispatches a full pointer + mouse event sequence (for React compatibility)
@@ -72,6 +76,10 @@ It also handles **shadow DOM** traversal and checks elements with `cursor: point
 | `options.html/js` | Full settings page — words, per-site, delay, export/import |
 | `icons/` | Extension icons (green circle) |
 | `gen-icons.py` | Icon generator script |
+| `brand-assets.py` | DirtySouthAlpha branding asset generator |
+| `social-preview.png` | GitHub repo social preview card |
+| `promo-tile.png` | Chrome Web Store promo tile |
+| `infographic-how-it-works.png` | 4-step flow diagram |
 
 ## License
 
