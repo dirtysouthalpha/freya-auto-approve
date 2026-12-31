@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Freya Auto-Approve",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "minimum_chrome_version": "119",
   "description": "Auto-clicks approval buttons (Allow, Approve, Yes, etc.) in Muse.ai so Freya doesn't make you click a thousand times.",
   "permissions": ["storage", "scripting"],

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="manifest.json"><img src="https://img.shields.io/badge/version-2.1.0-F0884F?style=flat-square&labelColor=0C0A08" alt="Version 2.1.0"></a>
+  <a href="manifest.json"><img src="https://img.shields.io/badge/version-2.1.1-F0884F?style=flat-square&labelColor=0C0A08" alt="Version 2.1.1"></a>
   <a href="manifest.json"><img src="https://img.shields.io/badge/Chrome-Manifest_V3-4CAF50?style=flat-square&labelColor=0C0A08" alt="Chrome, Manifest V3"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-F7EADB?style=flat-square&labelColor=0C0A08" alt="MIT license"></a>
 </p>
@@ -35,7 +35,16 @@ Every time your Muse.ai agent wants to run a command, open a file or use your co
 3. Click **Load unpacked** and pick the folder that holds `manifest.json`.
 4. Pin Freya to your toolbar.
 
+Muse tabs you already have open work right away.
+
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> (<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> on a Mac) to switch YOLO mode. The toolbar badge reads **ON** while it's running and goes blank when it's off.
+
+### Update
+
+1. Put the new files in the same folder, over the old ones. If you cloned the repo, run `git pull`.
+2. Open `chrome://extensions` and click the reload arrow on Freya's card.
+
+Your settings stay, and Freya starts again in your open Muse tabs. If you turn the extension off and on again on that page, refresh those tabs yourself.
 
 ## How it works
 

@@ -8,10 +8,47 @@
  *       customizable button words, activity log, notification on block.
  * v2.1: does nothing until the saved settings are read, always obeys the
  *       YOLO switch, and never clicks payment buttons or on payment pages.
+ * v2.1.1: one copy per page. Copies left behind by an update, a reload or a
+ *       removal switch themselves off.
  */
 
 (() => {
   "use strict";
+
+  // ── One copy per page ───────────────────────────────────────────
+  // A removed or updated extension leaves its old content script running in
+  // open pages. Every copy listens for HELLO: a working one answers it, so the
+  // newcomer leaves, and one that lost its extension switches itself off.
+  const HELLO = "freya-auto-approve:hello";
+  const hasExtension = () => {
+    try { return Boolean(chrome.runtime?.id); } catch (e) { return false; }
+  };
+  if (!document.dispatchEvent(new CustomEvent(HELLO, { cancelable: true }))) return;
+
+  function onHello(e) {
+    if (hasExtension()) e.preventDefault(); else shutDown();
+  }
+  document.addEventListener(HELLO, onHello);
+
+  function shutDown() {
+    enabled = false; // also cancels a click that is waiting on the delay
+    stopWatching();
+    hideDebugPanel();
+    document.removeEventListener(HELLO, onHello);
+  }
+
+  // 2.1.0 doesn't know HELLO, but it holds back while the page has a card
+  // field. This empty, hidden one keeps a left-behind 2.1.0 from clicking.
+  const STOP_OLD = "freya-stops-old-copies card-number";
+  const isStopper = (el) => el.tagName === "SELECT" && el.dataset.testid === STOP_OLD && el.hidden
+    && el.options.length === 0 && el.parentElement === el.ownerDocument.documentElement;
+  function stopOldCopies() {
+    if ([...document.documentElement.children].some((el) => el.tagName === "SELECT" && isStopper(el))) return;
+    const el = document.createElement("select");
+    el.hidden = true;
+    el.dataset.testid = STOP_OLD;
+    document.documentElement.append(el);
+  }
 
   // ── Default word lists (overridable via options) ────────────────
   const DEFAULT_APPROVAL_PREFIXES = [
@@ -47,6 +84,8 @@
   let clickDelay = 0;          // ms to wait before clicking (read time)
   let notifyOnBlock = false;    // send notification when YOLO is off
   let lastClickedEl = null;     // for undo
+  const waiting = new WeakSet(); // buttons counting down their click delay
+  let oldMarks = new WeakSet(); // buttons an older version had already handled
   let lastClickedText = "";
   let activityLog = [];         // [{text, timestamp, site}]
 
@@ -162,7 +201,7 @@
   function showToast(text, type) {
     if (toastEl) toastEl.remove();
     toastEl = document.createElement("div");
-    toastEl.id = "freya-toast";
+    toastEl.id = "freya-note";
     const bg = type === "success" ? "#4CAF50" : type === "warn" ? "#FF9800" : "#2196F3";
     toastEl.style.cssText = `position:fixed;bottom:60px;left:50%;transform:translateX(-50%);z-index:100000;background:${bg};color:#fff;padding:10px 20px;border-radius:20px;font:13px -apple-system,sans-serif;box-shadow:0 4px 12px rgba(0,0,0,0.3);opacity:0;transition:opacity 0.3s;pointer-events:none;`;
     toastEl.textContent = text;
@@ -197,7 +236,7 @@
     if (!isClickable) return false;
 
     if (el.disabled) return false;
-    if (el.dataset.freyaClicked === "true") return false;
+    if (el.dataset.freyaApproved === "true" || waiting.has(el) || oldMarks.has(el)) return false;
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return false;
 
@@ -243,6 +282,7 @@
 
   function hasPaymentFields(doc) {
     for (const f of deepQuery(doc, "input, select")) {
+      if (isStopper(f)) continue;
       if (/(^|\s)cc-/.test(f.getAttribute("autocomplete") || "")) return true;
       const label = ["name", "id", "placeholder", "aria-label", "data-testid"]
         .map((a) => f.getAttribute(a) || "").join(" ");
@@ -309,18 +349,20 @@
 
   function clickApproval(el) {
     if (isPayment(el)) return;
-    el.dataset.freyaClicked = "true";
     if (clickDelay <= 0) return approveNow(el);
+    waiting.add(el);
 
     showToast(`Clicking in ${clickDelay / 1000}s: ` + el.textContent.trim().substring(0, 50), "info");
     setTimeout(() => {
       // Things may have changed during the wait
-      if (el.isConnected && isSiteEnabled() && !isPayment(el)) approveNow(el);
-      else delete el.dataset.freyaClicked;
+      waiting.delete(el);
+      if (!hasExtension()) return shutDown();
+      if (el.isConnected && isApprovalButton(el) && isSiteEnabled() && !isPayment(el)) approveNow(el);
     }, clickDelay);
   }
 
   function approveNow(el) {
+    el.dataset.freyaApproved = "true";
     addToCount(1);
     updateBadge();
 
@@ -363,7 +405,7 @@
   // ── Undo last click ─────────────────────────────────────────────
   function undoLastClick() {
     if (!lastClickedEl) return;
-    delete lastClickedEl.dataset.freyaClicked;
+    delete lastClickedEl.dataset.freyaApproved;
     addToCount(-1);
     updateBadge();
 
@@ -422,10 +464,12 @@
     deepScan(document.documentElement);
 
     observer = new MutationObserver((mutations) => {
+      if (!hasExtension()) return shutDown();
       if (!isSiteEnabled()) return;
       for (const mutation of mutations) {
         for (const node of mutation.addedNodes) {
           if (node.nodeType !== Node.ELEMENT_NODE) continue;
+          if (node.id === "freya-toast") { node.remove(); continue; } // from a 2.0 or 2.1.0 copy
           if (isApprovalButton(node)) clickApproval(node);
           deepScan(node);
         }
@@ -434,6 +478,8 @@
     observer.observe(document.documentElement, { childList: true, subtree: true });
 
     scanTimer = setInterval(() => {
+      if (!hasExtension()) return shutDown();
+      stopOldCopies();
       if (isSiteEnabled()) {
         deepScan(document.documentElement);
       }
@@ -474,7 +520,7 @@
         const text = btn.textContent.trim().substring(0, 50);
         if (text) btnTexts.push(text);
       }
-      const clickedBtns = document.querySelectorAll('[data-freya-clicked="true"]');
+      const clickedBtns = document.querySelectorAll('[data-freya-approved="true"]');
       sendResponse({
         debugText: JSON.stringify({
           url: location.href,
@@ -493,5 +539,8 @@
   });
 
   // ── Init ────────────────────────────────────────────────────────
+  stopOldCopies();
+  oldMarks = new WeakSet(deepQuery(document, '[data-freya-clicked="true"]'));
+  document.querySelectorAll("#freya-toast, #freya-debug").forEach((el) => el.remove());
   loadState(); // starts watching once the settings are in
 })();

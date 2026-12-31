@@ -115,7 +115,7 @@ addSiteBtn.addEventListener("click", async () => {
   if (!granted) return showStatus(`Chrome wasn't given access to ${site}, so it wasn't added`, "error", siteMsg);
   await saveSites({ ...collectSites(), [site]: true });
   newSiteEl.value = "";
-  showStatus(`Added ${site}. Reload any tab that has it open.`, "success", siteMsg);
+  showStatus(`Added ${site}, open tabs included.`, "success", siteMsg);
 });
 
 siteList.addEventListener("change", async (e) => {

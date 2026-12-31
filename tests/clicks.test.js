@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { execFileSync } = require("node:child_process");
 const { JSDOM } = require("jsdom");
 
 const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
@@ -37,7 +38,7 @@ function makeStorage(initial) {
 }
 
 /** Open a page, optionally run content.js inside `frame`, and count clicks per button id. */
-async function open(url, html, settings = {}, { setup, frame } = {}) {
+async function open(url, html, settings = {}, { setup, frame, source } = {}) {
   const dom = new JSDOM(html, { url, runScripts: "outside-only", pretendToBeVisual: true });
   openPages.push(dom.window);
   const storage = makeStorage(settings);
@@ -57,15 +58,34 @@ async function open(url, html, settings = {}, { setup, frame } = {}) {
   setup?.(dom.window.document);
   const w = frame ? dom.window.document.querySelector(frame).contentWindow : dom.window;
   if (frame) prepare(w);
-  const bus = [];
-  w.chrome = {
-    storage: { local: storage.local, onChanged: storage.onChanged },
-    runtime: { sendMessage() {}, onMessage: { addListener: (f) => bus.push(f) } },
+  const copy = await addCopy(w, storage, source);
+  return { clicks, storage, copy, w, doc: w.document, toast: () => w.document.getElementById("freya-note")?.textContent || "" };
+}
+
+/** Run a content script with its own private chrome object, the way each extension copy has one. */
+async function addCopy(w, storage, source = read("content.js")) {
+  const reads = [];
+  let gone = false;
+  const local = Object.fromEntries(["get", "set"].map((k) => [k, (...a) => {
+    if (gone) throw new Error("Extension context invalidated.");
+    if (k === "get") reads.push(1);
+    return storage.local[k](...a);
+  }]));
+  const chrome = {
+    storage: { local, onChanged: { addListener: (f) => storage.onChanged.addListener((...a) => gone || f(...a)) } },
+    runtime: { get id() { return gone ? undefined : "freya"; }, sendMessage() {}, onMessage: { addListener() {} } },
   };
-  w.eval(read("content.js"));
+  w.nextChrome = chrome;
+  w.eval(`(function (chrome) {${source}\n})(window.nextChrome)`);
   await sleep(550);
-  return { clicks, storage, doc: w.document, toast: () => w.document.getElementById("freya-toast")?.textContent || "",
-    send: (m) => bus.forEach((f) => f(m, {}, () => {})) };
+  return { started: reads.length > 0, orphan: () => { gone = true; } }; // what an update or removal does to it
+}
+
+/** An already released content.js, or null outside a full clone. */
+function released(commit) {
+  try {
+    return execFileSync("git", ["show", `${commit}:content.js`], { cwd: __dirname, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch (e) { return null; }
 }
 
 const MUSE = "https://muse.ai/chat/abc123";
@@ -212,21 +232,90 @@ test("Hidden payment-company frames don't block normal approvals", async () => {
   assert.deepEqual(p.clicks, { b: 1 });
 });
 
+// ── More than one copy in a page ────────────────────────────────────
+const addButton = (p, id, text = "Allow") => p.doc.body.insertAdjacentHTML("beforeend", `<button id="${id}">${text}</button>`);
+
+test("Copies: a second copy leaves while the first one works", async () => {
+  const p = await open(MUSE, allow);
+  const second = await addCopy(p.w, p.storage);
+  assert.equal(second.started, false);
+  addButton(p, "c");
+  await sleep(500);
+  assert.deepEqual(p.clicks, { b: 1, c: 1 });
+  assert.equal(p.storage.data.clickCount, 2);
+});
+
+test("Copies: after an update the old copy stops and the new one takes over", async () => {
+  const p = await open(MUSE, allow);
+  p.copy.orphan();
+  const second = await addCopy(p.w, p.storage);
+  assert.equal(second.started, true);
+  addButton(p, "c");
+  await sleep(500);
+  assert.deepEqual(p.clicks, { b: 1, c: 1 }, "the button from before the update is not clicked again");
+  await p.storage.local.set({ enabled: false });
+  addButton(p, "d");
+  await sleep(500);
+  assert.deepEqual(p.clicks, { b: 1, c: 1 }, "the switch stops everything");
+});
+
+test("Copies: a removed extension stops clicking, a counting click included", async () => {
+  const p = await open(MUSE, allow, { clickDelay: 900 });
+  p.copy.orphan();
+  addButton(p, "c");
+  await sleep(1300);
+  assert.deepEqual(p.clicks, {});
+});
+
+test("Copies: a click counting down in an old copy is made once by the new one", async () => {
+  const p = await open(MUSE, allow, { clickDelay: 900 });
+  p.copy.orphan();
+  await addCopy(p.w, p.storage);
+  await sleep(1300);
+  assert.deepEqual(p.clicks, { b: 1 });
+});
+
+for (const [name, commit] of [["2.0", "458885a"], ["2.1.0", "1cb6a9b"]]) {
+  test(`Copies: a left-behind ${name} can't click, block or double up`, async (t) => {
+    const old = released(commit);
+    if (!old) return t.skip("needs the full git history");
+    const p = await open(MUSE, allow, { enabled: true }, { source: old });
+    assert.deepEqual(p.clicks, { b: 1 });
+    p.copy.orphan();
+    const second = await addCopy(p.w, p.storage);
+    assert.equal(second.started, true);
+    for (const id of ["c", "d", "e"]) { addButton(p, id); await sleep(450); }
+    assert.deepEqual(p.clicks, { b: 1, c: 1, d: 1, e: 1 });
+    await p.storage.local.set({ enabled: false });
+    for (const id of ["f", "g"]) { addButton(p, id); await sleep(450); }
+    assert.deepEqual(p.clicks, { b: 1, c: 1, d: 1, e: 1 }, "the switch stops the old copy too");
+  });
+}
+
+test("Copies: the stop sign for 2.1.0 doesn't hide a real card field", async () => {
+  const p = await open(MUSE, "<p></p>");
+  p.doc.body.insertAdjacentHTML("beforeend", '<select data-testid="freya-stops-old-copies card-number"><option>1</option></select>');
+  addButton(p, "c", "Continue");
+  await sleep(500);
+  assert.deepEqual(p.clicks, {});
+});
+
 // ── Background worker ───────────────────────────────────────────────
-function background(settings, granted = []) {
+function background(settings, granted = [], tabs = []) {
   const storage = makeStorage(settings);
   const registered = [];
   const events = {};
   const ev = (n) => ({ addListener: (f) => (events[n] = f) });
-  const calls = { tabs: 0, badge: [] };
+  const calls = { queries: [], ran: [], badge: [] };
   const chrome = {
     storage: { local: storage.local, onChanged: storage.onChanged },
-    runtime: { onInstalled: ev("installed"), onStartup: ev("startup"), onMessage: ev("message") },
+    runtime: { getManifest: () => JSON.parse(read("manifest.json")), onInstalled: ev("installed"), onStartup: ev("startup"), onMessage: ev("message") },
     commands: { onCommand: ev("command") },
     action: { setBadgeText: (b) => calls.badge.push(b.text), setBadgeBackgroundColor() {} },
     permissions: { contains: async ({ origins }) => origins.every((o) => granted.includes(o)), onAdded: ev("added"), onRemoved: ev("removed") },
-    tabs: { query: (q, cb) => { calls.tabs++; cb([]); } },
-    scripting: { // no executeScript: calling it would throw
+    tabs: { query: async (q) => { calls.queries.push(q); return tabs; } },
+    scripting: {
+      executeScript: async (o) => { calls.ran.push(o); if (o.target.tabId === 3) throw new Error("tab closed"); },
       getRegisteredContentScripts: async () => [...registered],
       registerContentScripts: async (s) => { registered.push(...s); },
       unregisterContentScripts: async ({ ids }) => { for (const i of ids) registered.splice(registered.findIndex((r) => r.id === i), 1); },
@@ -236,11 +325,37 @@ function background(settings, granted = []) {
   return { events, registered, calls, storage };
 }
 
-test("Background: never looks through open tabs by itself", async () => {
+test("Background: installing starts Freya in open Muse and added tabs, once", async () => {
+  const ok = ["https://good.example/*", "https://www.good.example/*"];
+  const b = background({ siteOverrides: { "good.example": true, "off.example": false } }, ok,
+    [{ id: 1 }, { id: 2, discarded: true }, { id: 3 }]);
+  await b.events.installed();
+  await sleep(60);
+  const all = b.calls.queries.at(-1).url;
+  assert.deepEqual([...all], ["https://muse.ai/*", "https://*.muse.ai/*", ...ok]);
+  assert.ok(b.calls.queries.every((q) => q.url.every((u) => all.includes(u))), "asks for no other site");
+  assert.ok(b.calls.ran.every((o) => o.files[0] === "content.js" && o.target.allFrames));
+  assert.ok(!b.calls.ran.some((o) => o.target.tabId === 2), "sleeping tabs are left asleep");
+  const { ran, queries } = b.calls;
+  const before = [ran.length, queries.length];
+  await sleep(2600);
+  assert.deepEqual([ran.length, queries.length], before, "no repeating scan");
+});
+
+test("Background: a browser start or a settings change leaves open tabs alone", async () => {
   const b = background({});
-  b.events.installed();
-  await sleep(2600); // the old version scanned at 2.0 s
-  assert.equal(b.calls.tabs, 0);
+  b.events.startup();
+  await b.storage.local.set({ enabled: false, siteOverrides: { "new.example": true } }); // not allowed by Chrome
+  await sleep(60);
+  assert.equal(b.calls.queries.length, 0);
+});
+
+test("Background: adding a site starts Freya in its open tabs only", async () => {
+  const ok = ["https://good.example/*", "https://www.good.example/*"];
+  const b = background({}, ok, [{ id: 1 }]);
+  await b.storage.local.set({ siteOverrides: { "good.example": true } });
+  await sleep(60);
+  assert.deepEqual(b.calls.queries.map((q) => [...q.url]), [ok]);
 });
 
 test("Background: runs only on added sites that Chrome was allowed to reach", async () => {
