@@ -4,6 +4,7 @@
  * Handles badge state, the keyboard shortcut, and which sites
  * content.js runs on. It never clicks anything itself.
  *
+ * v2.1.1: starts content.js in tabs that are already open.
  * v2.1: stopped scanning every open tab. Freya now stays on muse.ai
  *       unless the user adds another site.
  */
@@ -17,10 +18,26 @@ function refresh() {
     globalEnabled = data.enabled !== false;
     updateBadge();
   });
-  syncSites();
+  return syncSites();
 }
-chrome.runtime.onInstalled.addListener(refresh);
+chrome.runtime.onInstalled.addListener(async () => {
+  await refresh();
+  const added = await chrome.scripting.getRegisteredContentScripts();
+  startInOpenTabs([chrome.runtime.getManifest().content_scripts[0], ...added].flatMap((s) => s.matches));
+});
 chrome.runtime.onStartup.addListener(refresh);
+
+// ── Tabs that are already open ────────────────────────────────────
+// Chrome only runs content scripts on pages loaded after an install or
+// update. content.js checks for a running copy, so this never doubles up.
+async function startInOpenTabs(matches) {
+  const tabs = await chrome.tabs.query({ url: matches });
+  for (const tab of tabs) {
+    if (tab.discarded) continue; // loads content.js itself when it wakes
+    chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["content.js"] })
+      .catch(() => {}); // closed meanwhile, or a page Chrome keeps off limits
+  }
+}
 
 // ── Sites the user added ──────────────────────────────────────────
 // muse.ai is covered by the manifest. content.js runs on any other site
@@ -53,6 +70,7 @@ function syncSites() {
         allFrames: true,
         matchOriginAsFallback: true,
       })));
+      startInOpenTabs(fresh.flatMap((w) => w.origins));
     }
   }).catch((e) => console.warn("[Freya] Could not update the site list:", e));
   return syncing;
